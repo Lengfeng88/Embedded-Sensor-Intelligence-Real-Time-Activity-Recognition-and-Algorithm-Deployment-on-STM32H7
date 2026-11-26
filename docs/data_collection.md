@@ -51,8 +51,8 @@ Afterwards, on the machine with numpy (copy the data over first):
 
 ```bash
 rsync -av <pi>:~/projects/MPU6050_probe/data/ data/
-for d in data/2026-*; do python3 tools/imu_convert.py "$d" --npz; done
-python3 tools/imu_session_check.py data/2026-*
+for d in data/2*_{still,sit,stand,walk,run}; do python3 tools/imu_convert.py "$d" --npz; done
+python3 tools/imu_session_check.py data/2*_{still,sit,stand,walk,run}
 ```
 
 ## Quality report
