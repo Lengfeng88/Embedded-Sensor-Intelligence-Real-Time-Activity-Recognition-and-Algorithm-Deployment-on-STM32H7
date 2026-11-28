@@ -33,7 +33,12 @@ def read_frames(session: str):
     return frames
 
 
-def samples(frames, raw: bool):
+def load_meta(session: str) -> dict:
+    mp = os.path.join(session, "meta.json")
+    return json.load(open(mp, encoding="utf-8")) if os.path.exists(mp) else {}
+
+
+def samples(frames, raw: bool, accel_lsb_per_g: float = P.ACCEL_LSB_PER_G):
     """Yield (seq, t_s, gap, values...) with unwrapped seq and time."""
     useq, uts = P.Unwrapper(16), P.Unwrapper(32)
     last = None
@@ -45,7 +50,7 @@ def samples(frames, raw: bool):
             ax, ay, az, tr, gx, gy, gz = P.decode_raw(f.raw)
             vals = (ax, ay, az, gx, gy, gz, tr)
         else:
-            vals = P.to_physical(f.raw)
+            vals = P.to_physical(f.raw, accel_lsb_per_g)
         yield (s, t / 1e6, gap) + vals
 
 
@@ -58,7 +63,9 @@ def main(argv=None) -> int:
                     help="also write a NumPy .npz (default path: <session>/samples.npz)")
     args = ap.parse_args(argv)
 
-    rows = list(samples(read_frames(args.session), args.raw))
+    meta = load_meta(args.session)
+    k = float(meta.get("accel_lsb_per_g", P.ACCEL_LSB_PER_G))   # old sessions have no/2 g scale
+    rows = list(samples(read_frames(args.session), args.raw, k))
     if not rows:
         print("no samples in session", file=sys.stderr)
         return 1
@@ -78,16 +85,13 @@ def main(argv=None) -> int:
 
     if args.npz is not None:
         import numpy as np
-        meta = {}
-        mp = os.path.join(args.session, "meta.json")
-        if os.path.exists(mp):
-            meta = json.load(open(mp, encoding="utf-8"))
         a = np.array(rows, dtype=np.float64)
         npz = args.npz or os.path.join(args.session, "samples.npz")
         np.savez(npz, seq=a[:, 0].astype(np.int64), t_s=a[:, 1], gap=a[:, 2].astype(np.uint8),
                  accel=a[:, 3:6], gyro=a[:, 6:9], temp=a[:, 9],
                  label=np.array(meta.get("label", "")), subject=np.array(meta.get("subject", "")),
-                 units=np.array("raw" if args.raw else "g,dps,degC"))
+                 units=np.array("raw" if args.raw else "g,dps,degC"),
+                 accel_lsb_per_g=np.array(k))
         print(f"-> {npz}")
     return 0
 

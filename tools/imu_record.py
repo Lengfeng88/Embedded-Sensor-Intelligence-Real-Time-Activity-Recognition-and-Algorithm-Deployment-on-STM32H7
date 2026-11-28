@@ -61,7 +61,8 @@ class Recorder:
             "port": args.port,
             "baud": args.baud,
             "nominal_rate_hz": NOMINAL_RATE_HZ,
-            "accel_lsb_per_g": P.ACCEL_LSB_PER_G,
+            "accel_range_g": args.accel_range_g,
+            "accel_lsb_per_g": P.ACCEL_LSB_BY_RANGE_G[args.accel_range_g],
             "gyro_lsb_per_dps": P.GYRO_LSB_PER_DPS,
             "recording_started_utc": utc_iso(time.time()),
         }
@@ -122,6 +123,9 @@ def main(argv=None) -> int:
     ap.add_argument("--label", required=True, help="activity label, e.g. walking (letters, digits, - and _)")
     ap.add_argument("--subject", default="", help="who is wearing / moving the sensor")
     ap.add_argument("--note", default="", help="free text: sensor placement, surface, ...")
+    ap.add_argument("--accel-range-g", type=int, choices=sorted(P.ACCEL_LSB_BY_RANGE_G), default=4,
+                    help="accelerometer full scale the firmware is configured for (MPU6050_ACCEL_FS_SEL in "
+                         "App/imu/mpu6050_cfg.h); stored in meta.json so conversion uses the right scale (default 4)")
     ap.add_argument("--duration", type=float, default=None, help="stop after this many seconds (default: until Ctrl-C)")
     ap.add_argument("--out", default="data", help="parent directory for sessions (default: ./data)")
     args = ap.parse_args(argv)

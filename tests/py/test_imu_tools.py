@@ -108,6 +108,11 @@ class Proto(unittest.TestCase):
         self.assertAlmostEqual(temp, 3400 / 340 + 36.53)
         self.assertAlmostEqual(gx, 1.0); self.assertAlmostEqual(gy, -2.0)
 
+    def test_physical_units_follow_the_accel_scale(self):
+        raw = (8192).to_bytes(2, "big", signed=True) + bytes(12)
+        self.assertAlmostEqual(P.to_physical(raw, 8192.0)[0], 1.0)
+        self.assertAlmostEqual(P.to_physical(raw)[0], 0.5)           # default = +-2 g fallback for old sessions
+
     def test_unwrapper(self):
         u = P.Unwrapper(16)
         self.assertEqual([u(x) for x in (65534, 65535, 0, 1, 3)], [0, 1, 2, 3, 5])
@@ -173,6 +178,28 @@ class RecordConvert(unittest.TestCase):
     def test_label_is_validated(self):
         r = run_tool("imu_record.py", "p", "--label", "../evil")
         self.assertEqual(r.returncode, 2)
+
+    def test_accel_scale_goes_through_meta_to_the_converter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r, d = self.record(stream(range(3)), tmp)               # default range is +-4 g
+            meta = json.loads(rd(os.path.join(d, "meta.json")))
+            self.assertEqual((meta["accel_range_g"], meta["accel_lsb_per_g"]), (4, 8192.0))
+            self.assertEqual(run_tool("imu_convert.py", d).returncode, 0)
+            ax = float(list(csv.DictReader(rd(os.path.join(d, "samples.csv"), "r").splitlines()))[0]["ax_g"])
+            raw_ax = int.from_bytes(raw_for(0)[0:2], "big", signed=True)
+            self.assertAlmostEqual(ax, raw_ax / 8192.0, places=5)
+            for k, lsb in ((2, 16384.0), (8, 4096.0), (16, 2048.0)):          # recorder option
+                with tempfile.TemporaryDirectory() as t2:
+                    port = os.path.join(t2, "u.bin"); wr(port, stream(range(3)))
+                    run_tool("imu_record.py", port, "--label", "w", "--accel-range-g", str(k),
+                             "--duration", "0.4", "--out", t2)
+                    d2 = os.path.join(t2, [x for x in os.listdir(t2) if x.endswith("_w")][0])
+                    self.assertEqual(json.loads(rd(os.path.join(d2, "meta.json")))["accel_lsb_per_g"], lsb)
+            meta.pop("accel_lsb_per_g")                                        # an old session without it -> +-2 g
+            wr(os.path.join(d, "meta.json"), json.dumps(meta).encode())
+            run_tool("imu_convert.py", d)
+            ax = float(list(csv.DictReader(rd(os.path.join(d, "samples.csv"), "r").splitlines()))[0]["ax_g"])
+            self.assertAlmostEqual(ax, raw_ax / 16384.0, places=5)
 
     def test_convert_raw_and_partial_trailing_frame(self):
         with tempfile.TemporaryDirectory() as tmp:

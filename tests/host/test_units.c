@@ -215,7 +215,7 @@ static void test_driver(void)
     static I2C_HandleTypeDef bus;
     mpu6050_t dev;
 
-    /* Expected sequence is derived by hand from the pre-refactor main.c init code
+    /* Expected sequence is derived by hand from the pre-refactor main.c init code plus the ACCEL_CONFIG write
      * (reads/writes with 0x68<<1 = 0xD0, timeouts 100, delays 100 and 10). */
     static const char expected[] =
         "R dev=0xD0 reg=0x75 len=1 to=100\n"
@@ -224,6 +224,7 @@ static void test_driver(void)
         "W dev=0xD0 reg=0x6B val=0x01 to=100\n"
         "DELAY 10\n"
         "W dev=0xD0 reg=0x1A val=0x03 to=100\n"
+        "W dev=0xD0 reg=0x1C val=0x08 to=100\n"      /* ACCEL_CONFIG: AFS_SEL=1, +-4 g (new in this change) */
         "W dev=0xD0 reg=0x19 val=0x09 to=100\n"
         "W dev=0xD0 reg=0x38 val=0x01 to=100\n";
 

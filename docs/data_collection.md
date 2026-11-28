@@ -51,8 +51,8 @@ Afterwards, on the machine with numpy (copy the data over first):
 
 ```bash
 rsync -av <pi>:~/projects/MPU6050_probe/data/ data/
-for d in data/2*_{still,sit,stand,walk,run}; do python3 tools/imu_convert.py "$d" --npz; done
-python3 tools/imu_session_check.py data/2*_{still,sit,stand,walk,run}
+for d in data/2026-*; do python3 tools/imu_convert.py "$d" --npz; done
+python3 tools/imu_session_check.py data/2026-*
 ```
 
 ## Quality report
@@ -66,10 +66,12 @@ python3 tools/imu_session_check.py data/2*_{still,sit,stand,walk,run}
 
 A WARN does not delete a session; look at the reason and decide.  Redo a session that FAILs.
 
-**Clipping on `run`.**  The sensor is left at +-2 g and +-250 deg/s.  If running sessions report the gyro at
-the rail in more than a small fraction of samples, the data has lost information and the sensor range has
-to be raised in the firmware (this also changes the scale factors the converter uses, which are stored in
-`meta.json`).  Decide that from real recordings, not in advance.
+**Clipping on `run`.**  The first `run` recording (waist strap, jog) had the accelerometer on the +-2 g rail
+in 7.9 % of samples, so the firmware now sets +-4 g (`MPU6050_ACCEL_FS_SEL` in `App/imu/mpu6050_cfg.h`;
+the gyro stays at +-250 deg/s and did not clip).  The recorder stores the scale in `meta.json` and the
+converter and the QC tool read it from there, so +-2 g sessions stay valid.  If a `run` session still reports
+clipping at +-4 g, set `MPU6050_ACCEL_FS_SEL` to 2, reflash and record with `--accel-range-g 8`.
+`rec.sh` uses the default (4); for another range set `IMU_ACCEL_RANGE_G`.
 
 **Gyro bias.**  For real `still` sessions the report ends with the mean gyro reading in deg/s.  That is
 the zero offset of this sensor; the algorithm stage uses it for calibration.

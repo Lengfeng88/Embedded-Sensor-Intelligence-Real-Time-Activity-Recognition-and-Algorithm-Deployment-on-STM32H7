@@ -1,8 +1,10 @@
 #include "imu/mpu6050.h"
+#include "imu/mpu6050_cfg.h"
 
 /* Register map (MPU-6000/6050 register map, rev 4.2) */
 #define REG_SMPLRT_DIV     0x19u
 #define REG_CONFIG         0x1Au
+#define REG_ACCEL_CONFIG   0x1Cu   /* AFS_SEL in bits 4:3 */
 #define REG_INT_ENABLE     0x38u
 #define REG_ACCEL_XOUT_H   0x3Bu   /* start of the 14-byte burst */
 #define REG_PWR_MGMT_1     0x6Bu
@@ -53,6 +55,8 @@ mpu6050_status_t mpu6050_init(mpu6050_t *dev, I2C_HandleTypeDef *hi2c, uint8_t a
     HAL_Delay(DELAY_AFTER_WAKE_MS);
 
     if (!write_reg(dev, REG_CONFIG, CFG_DLPF_CFG_3))
+        return MPU6050_ERR_BUS;
+    if (!write_reg(dev, REG_ACCEL_CONFIG, (uint8_t)(MPU6050_ACCEL_FS_SEL << 3)))
         return MPU6050_ERR_BUS;
     if (!write_reg(dev, REG_SMPLRT_DIV, SMPLRT_DIV_100HZ))
         return MPU6050_ERR_BUS;

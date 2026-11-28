@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start a detached, delayed IMU recording that survives SSH disconnects.
 #   tools/rec.sh LABEL DURATION_S [DELAY_S] [NOTE]
-# Env: IMU_PORT (default /dev/ttyAMA0), IMU_SUBJECT (default kelvin)
+# Env: IMU_PORT (default /dev/ttyAMA0), IMU_SUBJECT (default kelvin), IMU_ACCEL_RANGE_G (default 4)
 set -euo pipefail
 
 label=${1:-}; dur=${2:-}; delay=${3:-15}; note=${4:-}
@@ -15,6 +15,7 @@ command -v tmux >/dev/null || { echo "tmux is not installed" >&2; exit 1; }
 
 port=${IMU_PORT:-/dev/ttyAMA0}
 subject=${IMU_SUBJECT:-kelvin}
+range=${IMU_ACCEL_RANGE_G:-4}
 root=$(cd "$(dirname "$0")/.." && pwd)
 name="rec-$label"
 mkdir -p "$root/data"
@@ -25,11 +26,11 @@ fi
 
 tmux new-session -d -s "$name" -c "$root" bash -c '
   echo "recording starts in $1 s ..."; sleep "$1"
-  python3 tools/imu_record.py "$2" --label "$3" --subject "$4" --note "$5" --duration "$6" --out data 2>&1 \
+  python3 tools/imu_record.py "$2" --label "$3" --subject "$4" --note "$5" --duration "$6" --accel-range-g "$7" --out data 2>&1 \
     | tee -a "data/rec_$3.log"
   echo "recorder exit code: ${PIPESTATUS[0]}" | tee -a "data/rec_$3.log"
   sleep 5
-' _ "$delay" "$port" "$label" "$subject" "$note" "$dur"
+' _ "$delay" "$port" "$label" "$subject" "$note" "$dur" "$range"
 
 echo "started '$name': waits ${delay}s, records ${dur}s. Log: data/rec_${label}.log"
 echo "attach: tmux attach -t $name    (detach: Ctrl-b d)"

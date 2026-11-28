@@ -10,7 +10,7 @@ at the top of the file.  A session that WARNs is not thrown away automatically: 
 What it looks at:
   * the recorder's own verdict (status, CRC errors, lost events, duration)
   * the sample rate (the board runs at about 100.2 Hz)
-  * clipping: the sensor is at +-2 g / +-250 deg/s, a sample at the rail has lost information
+  * clipping: the rails come from meta.json (accel_lsb_per_g, gyro_lsb_per_dps), a sample at the rail has lost information
   * does the motion match the label? (still / sit / stand should be quiet, walk / run should not)
   * for a still session, the gyro mean = the gyro bias you can calibrate away
 """
@@ -25,7 +25,7 @@ MIN_DURATION_S = 60.0
 RATE_RANGE_HZ = (99.0, 101.5)
 LOST_WARN, LOST_FAIL = 0.0, 0.01            # fraction of events lost
 CLIP_WARN = 0.005                           # fraction of samples at the rail
-ACC_RAIL_G, GYR_RAIL_DPS = 1.999, 249.9     # slightly below the true rails (2 g, 250.13 deg/s)
+RAIL_FRAC = 0.9992      # "clipped" = within 0.08 % of the int16 rail 32767 / (LSB per unit)
 QUIET = ("still", "sit", "stand")
 QUIET_AMAG_STD_G = 0.10
 MOVING = ("walk", "run")
@@ -42,6 +42,8 @@ def check(path: str) -> dict:
     with open(os.path.join(path, "meta.json"), encoding="utf-8") as f:
         meta = json.load(f)
     acc, gyr, t = d["accel"], d["gyro"], d["t_s"]
+    acc_rail = 32767.0 / float(meta.get("accel_lsb_per_g", 16384.0)) * RAIL_FRAC
+    gyr_rail = 32767.0 / float(meta.get("gyro_lsb_per_dps", 131.0)) * RAIL_FRAC
     label = str(d["label"])
     n = len(t)
     dur = float(t[-1] - t[0]) if n > 1 else 0.0
@@ -56,8 +58,8 @@ def check(path: str) -> dict:
         "lost_frac": lost / max(1, n + lost), "crc_bad": int(meta.get("crc_bad", 0)),
         "status": meta.get("status", "?"),
         "amag_mean": float(amag.mean()), "amag_std": float(amag.std()), "gmag_std": float(gmag.std()),
-        "acc_clip": float((np.abs(acc) >= ACC_RAIL_G).any(axis=1).mean()),
-        "gyr_clip": float((np.abs(gyr) >= GYR_RAIL_DPS).any(axis=1).mean()),
+        "acc_clip": float((np.abs(acc) >= acc_rail).any(axis=1).mean()),
+        "gyr_clip": float((np.abs(gyr) >= gyr_rail).any(axis=1).mean()),
         "gyro_mean": gyr.mean(axis=0), "gyro_std": gyr.std(axis=0),
         "warn": [], "fail": [],
     }
@@ -77,7 +79,7 @@ def check(path: str) -> dict:
     if r["gyr_clip"] > CLIP_WARN:
         w.append(f"gyro at the +-250 deg/s rail in {r['gyr_clip'] * 100:.1f}% of samples (information lost)")
     if r["acc_clip"] > CLIP_WARN:
-        w.append(f"accelerometer at the +-2 g rail in {r['acc_clip'] * 100:.1f}% of samples")
+        w.append(f"accelerometer at its rail in {r['acc_clip'] * 100:.1f}% of samples")
     if label in QUIET and r["amag_std"] > QUIET_AMAG_STD_G:
         w.append(f"label '{label}' but |a| varies by {r['amag_std']:.2f} g (std): was the rig moving?")
     if label in MOVING and r["gmag_std"] < MOVING_GMAG_STD_DPS:

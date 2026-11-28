@@ -21,8 +21,10 @@ Implementation: `App/packet/imu_packet.[ch]`, `App/packet/crc16.[ch]`.
 
 ## Decoding notes
 
-* The device is left at its reset full-scale ranges (±2 g, ±250 °/s): 16384 LSB/g and
-  131 LSB/(°/s). The driver does not write `ACCEL_CONFIG` / `GYRO_CONFIG`.
+* Gyro: reset range ±250 °/s, 131 LSB/(°/s); `GYRO_CONFIG` is not written. Accelerometer: the driver
+  writes `ACCEL_CONFIG` (AFS_SEL = `MPU6050_ACCEL_FS_SEL` in `App/imu/mpu6050_cfg.h`, default 1 = ±4 g,
+  8192 LSB/g; 16384 >> AFS_SEL in general). The packet does not carry the range: the recorder stores it
+  in `meta.json` (`accel_lsb_per_g`). Sessions recorded before 2026-11-28 are ±2 g (16384 LSB/g).
 * Temperature in °C = `temp / 340 + 36.53`.
 * Host resync (as in `parse_imu.py`): search for `AA 55`; if the CRC fails, drop 2 bytes and
   search again.

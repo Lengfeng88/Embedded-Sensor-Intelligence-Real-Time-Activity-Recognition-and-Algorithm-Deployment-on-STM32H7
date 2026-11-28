@@ -26,7 +26,8 @@ typedef enum {
 
 /**
  * Probe WHO_AM_I, reset the device and configure it for 100 Hz output
- * (DLPF_CFG=3, SMPLRT_DIV=9) with the DATA_RDY interrupt enabled.
+ * (DLPF_CFG=3, SMPLRT_DIV=9), the accelerometer range of mpu6050_cfg.h (gyro stays at
+ * +-250 deg/s) and the DATA_RDY interrupt enabled.
  *
  * Blocking: takes about 110 ms because of the post-reset delays.
  * Returns on the first failing step; later steps are not attempted.

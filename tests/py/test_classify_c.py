@@ -23,6 +23,7 @@ except ImportError:
     np = None
 
 CC = shutil.which("cc") or shutil.which("gcc")
+ACCEL_LSB = 8192.0      # MPU6050_ACCEL_FS_SEL = 1 (+-4 g), the default of App/imu/mpu6050_cfg.h
 
 HARNESS = r'''
 #include <stdio.h>
@@ -50,7 +51,7 @@ int main(void)
 
 def to_raw_bytes(accel, gyro):
     """physical -> the 14 register bytes (temp = 0), the inverse of what imu_convert.py does"""
-    a = np.rint(accel * 16384.0).astype(">i2")
+    a = np.rint(accel * ACCEL_LSB).astype(">i2")
     g = np.rint(gyro * 131.0).astype(">i2")
     out = np.zeros((len(a), 14), dtype=np.uint8)
     out[:, 0:6] = a.view(np.uint8).reshape(-1, 6)
@@ -63,6 +64,8 @@ def build(tmp, fp, tree_header):
         shutil.copy(os.path.join(CLASSIFY, name), tmp)
     with open(os.path.join(tmp, "imu_tree.h"), "w") as f:      # a tree that matches the data under test
         f.write(tree_header)
+    os.makedirs(os.path.join(tmp, "imu"))
+    shutil.copy(os.path.join(os.path.dirname(CLASSIFY), "imu", "mpu6050_cfg.h"), os.path.join(tmp, "imu"))
     os.makedirs(os.path.join(tmp, "classify"))
     for name in ("imu_window.h", "imu_activity.h"):
         shutil.copy(os.path.join(CLASSIFY, name), os.path.join(tmp, "classify", name))
@@ -102,6 +105,9 @@ class Parity(unittest.TestCase):
                 run("imu_sim.py", act, "--duration", "20", "--seed", str(seed), "--out", t)
                 d = os.path.join(t, f"sim-s{seed:04d}_{act}")
                 run("imu_convert.py", d, "--npz")
+                z = dict(np.load(os.path.join(d, "samples.npz")))     # the simulator quantises at 16384 LSB/g;
+                z["accel"] = np.rint(z["accel"] * ACCEL_LSB) / ACCEL_LSB   # put the data on the firmware's grid
+                np.savez(os.path.join(d, "samples.npz"), **z)
                 dirs.append(d)
         cls.dirs = dirs
         X, y, g, _ = F.build(dirs)
@@ -122,7 +128,7 @@ class Parity(unittest.TestCase):
         s = F.load_session(self.dirs[i])
         raw = to_raw_bytes(s["accel"], s["gyro"])
         # the values the C code sees (raw / scale), which is also what the converter produced
-        np.testing.assert_allclose(raw[:, 0:6].copy().view(">i2").reshape(-1, 3) / 16384.0, s["accel"], atol=1e-12)
+        np.testing.assert_allclose(raw[:, 0:6].copy().view(">i2").reshape(-1, 3) / ACCEL_LSB, s["accel"], atol=1e-12)
         return s, raw
 
     def assert_zcr_close(self, got, X, s):
@@ -179,7 +185,7 @@ class Parity(unittest.TestCase):
         self.assertEqual(len(c), 4)
         w = [raw[i:i + 200] for i in (0, 100, 350, 450)]
         for k, rows in enumerate(w):
-            acc = rows[:, 0:6].copy().view(">i2").reshape(-1, 3) / 16384.0
+            acc = rows[:, 0:6].copy().view(">i2").reshape(-1, 3) / ACCEL_LSB
             gyr = rows[:, 8:14].copy().view(">i2").reshape(-1, 3) / 131.0
             np.testing.assert_allclose(f[k], F.window_features(acc, gyr), rtol=1e-9, atol=1e-9)
 
@@ -189,6 +195,24 @@ class Parity(unittest.TestCase):
         seq = (np.arange(n) + 65400) % 65536                       # crosses 65535 -> 0
         c, _ = feed(self.exe_d, seq, raw[:n])
         self.assertEqual(len(c), 3)                                # windows at 200, 300, 400 samples
+
+
+@unittest.skipIf(CC is None, "no C compiler")
+class ScaleMacro(unittest.TestCase):
+    def test_lsb_per_g_follows_afs_sel(self):
+        src = '#include <stdio.h>\n#include "imu/mpu6050_cfg.h"\nint main(void){printf("%d %d",MPU6050_ACCEL_LSB_PER_G,MPU6050_GYRO_LSB_PER_DPS);return 0;}\n'
+        with tempfile.TemporaryDirectory() as t:
+            c = os.path.join(t, "m.c")
+            open(c, "w").write(src)
+            for sel, lsb in ((0, 16384), (1, 8192), (2, 4096), (3, 2048)):
+                exe = os.path.join(t, "m%d" % sel)
+                r = subprocess.run([CC, "-Wall", "-Werror", "-DMPU6050_ACCEL_FS_SEL=%d" % sel,
+                                    "-I", os.path.join(ROOT, "App"), "-o", exe, c], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(subprocess.run([exe], capture_output=True, text=True).stdout, "%d 131" % lsb)
+        r = subprocess.run([CC, "-fsyntax-only", "-DMPU6050_ACCEL_FS_SEL=4", "-I", os.path.join(ROOT, "App"), c],
+                           capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)                       # out of range is a compile error
 
 
 if __name__ == "__main__":

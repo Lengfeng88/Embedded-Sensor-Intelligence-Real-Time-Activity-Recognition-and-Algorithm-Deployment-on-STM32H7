@@ -1,13 +1,14 @@
 #include "classify/imu_activity.h"
 
+#include "imu/mpu6050_cfg.h"
 #include "imu_tree.h"   /* generated: imu_classify(), imu_class_name[], IMU_N_FEATURES, IMU_N_CLASSES */
 
 #if IMU_N_FEATURES != IMU_N_FEAT
 #error "imu_tree.h was generated for a different feature list than classify/imu_window.c computes"
 #endif
 
-#define ACCEL_LSB_PER_G    16384
-#define GYRO_LSB_PER_DPS   131
+#define ACCEL_LSB_PER_G    MPU6050_ACCEL_LSB_PER_G
+#define GYRO_LSB_PER_DPS   MPU6050_GYRO_LSB_PER_DPS
 
 static int16_t be16(const uint8_t *p)
 {

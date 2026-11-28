@@ -107,8 +107,13 @@ for scen, (exp_rc, exp) in SCENARIOS.items():
         check(obytes == nbytes, f"UART bytes identical (old {len(obytes)} B, new {len(nbytes)} B)")
     ncore, nrec = split_recovery(ntrace)
     check(nrec == 5, f"healthy bus: the boot-time bus clear (STOP only) costs exactly 5 x HAL_Delay(1) (saw {nrec})")
+    acc_cfg = [l for l in ncore if "reg=0x1C" in l]
+    if scen != "badid":                                   # a wrong chip is never written to
+        check(len(acc_cfg) == 1 and "val=0x08" in acc_cfg[0] and not any("reg=0x1C" in l for l in otrace),
+              f"intended difference: exactly one ACCEL_CONFIG write (AFS_SEL=1, +-4 g), none in the old code ({acc_cfg})")
+    ncore = [l for l in ncore if "reg=0x1C" not in l]
     check(strip_tim(otrace) == strip_tim(ncore),
-          f"HAL call trace identical apart from TIM_START and the bus clear ({len(otrace)} vs {len(ncore)} lines)")
+          f"HAL call trace identical apart from TIM_START, the bus clear and the ACCEL_CONFIG write ({len(otrace)} vs {len(ncore)} lines)")
     if any("reg=0x38" in l for l in ntrace):
         for name, t in (("old", otrace), ("new", ntrace)):
             int_en = next(i for i, l in enumerate(t) if "reg=0x38" in l)

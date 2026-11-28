@@ -221,7 +221,7 @@ These tests use a mock HAL; they do not replace testing on the board.
 ## Known limits
 
 - Raw sensor data only: no calibration, filtering or unit conversion in the firmware.
-  The sensor stays at its reset ranges (+-2 g, +-250 deg/s).
+  The gyro stays at its reset range (+-250 deg/s); the accelerometer is set to +-4 g (`App/imu/mpu6050_cfg.h`).
 - One-way link, no flow control: if the host does not read, the MCU does not notice.
 - The queue's `dropped` counter is kept in RAM but not transmitted.
 - The classifier's accuracy on real data is unknown (see above), and its result is only visible

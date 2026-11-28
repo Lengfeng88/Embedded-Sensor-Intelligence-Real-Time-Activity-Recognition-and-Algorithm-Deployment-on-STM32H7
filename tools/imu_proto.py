@@ -9,9 +9,13 @@ SYNC = b"\xAA\x55"
 FRAME_LEN = 24
 RAW_LEN = 14
 
-# The firmware leaves the MPU-6050 at its reset ranges (+-2 g, +-250 deg/s).
-ACCEL_LSB_PER_G = 16384.0
+# Gyro: the firmware leaves the reset range (+-250 deg/s).
 GYRO_LSB_PER_DPS = 131.0
+# Accelerometer: the range is set in firmware (App/imu/mpu6050_cfg.h) and stored per session in
+# meta.json ("accel_lsb_per_g").  ACCEL_LSB_PER_G is the +-2 g reset value: the fallback for
+# sessions recorded before the range was configurable.
+ACCEL_LSB_PER_G = 16384.0
+ACCEL_LSB_BY_RANGE_G = {2: 16384.0, 4: 8192.0, 8: 4096.0, 16: 2048.0}
 
 
 def crc16_ccitt(data: bytes) -> int:
@@ -46,10 +50,11 @@ def decode_raw(raw: bytes):
     return struct.unpack(">7h", raw)
 
 
-def to_physical(raw: bytes):
+def to_physical(raw: bytes, accel_lsb_per_g: float = ACCEL_LSB_PER_G):
     """-> (ax_g, ay_g, az_g, gx_dps, gy_dps, gz_dps, temp_c)"""
     ax, ay, az, t, gx, gy, gz = decode_raw(raw)
-    return (ax / ACCEL_LSB_PER_G, ay / ACCEL_LSB_PER_G, az / ACCEL_LSB_PER_G,
+    k = accel_lsb_per_g
+    return (ax / k, ay / k, az / k,
             gx / GYRO_LSB_PER_DPS, gy / GYRO_LSB_PER_DPS, gz / GYRO_LSB_PER_DPS,
             t / 340.0 + 36.53)
 

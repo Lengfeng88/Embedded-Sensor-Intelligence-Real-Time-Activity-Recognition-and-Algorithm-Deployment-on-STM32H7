@@ -73,6 +73,21 @@ class Check(unittest.TestCase):
             self.assertGreater(r["gyr_clip"], 0.0)
             self.assertTrue(any("rail" in m for m in r["warn"]) == (r["gyr_clip"] > C.CLIP_WARN), r["warn"])
 
+    def test_accel_rail_follows_the_session_scale(self):
+        # the same physical signal clips at +-2 g but not at +-4 g: the rail comes from meta
+        with tempfile.TemporaryDirectory() as tmp:
+            d = session(tmp, "run")
+            z = dict(np.load(os.path.join(d, "samples.npz")))
+            z["accel"] = np.clip(z["accel"], -3.0, 3.0)
+            z["accel"][:50, 0] = 3.0                                  # 50 samples at 3 g
+            np.savez(os.path.join(d, "samples.npz"), **z)
+            edit_meta(d, accel_lsb_per_g=16384.0)
+            self.assertGreater(C.check(d)["acc_clip"], 0.0)
+            edit_meta(d, accel_lsb_per_g=8192.0)
+            self.assertEqual(C.check(d)["acc_clip"], 0.0)
+            edit_meta(d, accel_lsb_per_g=4096.0)
+            self.assertEqual(C.check(d)["acc_clip"], 0.0)
+
     def test_label_that_does_not_match_the_motion_warns(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = session(tmp, "walk")

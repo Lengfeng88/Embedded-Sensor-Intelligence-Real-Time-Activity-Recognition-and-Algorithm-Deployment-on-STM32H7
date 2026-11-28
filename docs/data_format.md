@@ -34,7 +34,8 @@ If the recorder is killed (power loss on the Pi), the file can end with a partia
 | `label`, `subject`, `note` | what was recorded, who moved the sensor, free text (sensor placement, surface, ...) |
 | `port`, `baud` | serial settings used |
 | `nominal_rate_hz` | `100` (firmware setting; the real rate comes from `ts_us`) |
-| `accel_lsb_per_g`, `gyro_lsb_per_dps` | `16384`, `131`: the firmware leaves the sensor at +-2 g and +-250 deg/s |
+| `accel_range_g` | accelerometer full scale the recorder was told about (`--accel-range-g`, default 4); absent in old sessions |
+| `accel_lsb_per_g`, `gyro_lsb_per_dps` | `8192` (+-4 g, firmware default; 16384 for sessions recorded with the old +-2 g firmware, also the fallback when the key is missing), `131` (+-250 deg/s) |
 | `recording_started_utc`, `recording_ended_utc` | when the recorder ran (Pi clock) |
 | `first_frame_utc`, `last_frame_utc` | Pi clock when the first / last valid frame arrived |
 | `first_seq`, `first_ts_us` | counters of the first stored frame (`seq` and `ts_us` do not start at 0 after an MCU reset) |
