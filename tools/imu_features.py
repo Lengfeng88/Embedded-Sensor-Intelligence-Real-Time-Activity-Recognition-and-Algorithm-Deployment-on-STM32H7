@@ -9,8 +9,12 @@ never contains a gap (a sample flagged gap=1 inside it): such windows are droppe
 Every window keeps the name of its session ("group"), so train / test can be split by session --
 windows of one session overlap and look alike, so they must never end up on both sides.
 
-All features are simple sums / means / min / max over the window, cheap to compute on a
-microcontroller (no FFT).  They are computed in physical units (g, deg/s) from the converter's npz.
+Features 0..16 are simple sums / means / min / max over the window.  Features 17..22 are band energies:
+log10 of the energy of the acceleration and of the angular rate (each summed over its 3 axes, mean removed,
+Hann window) in the DFT bins 1-3, 4-9 and 10-29 of the window.  With the default 200 samples at 100 Hz a
+bin is 0.5 Hz wide, so the bands are about 0.5-2, 2-5 and 5-15 Hz.  The bands are defined by bin number,
+not by Hz measured per session, so the C code on the MCU (classify/imu_window.c) computes exactly the same
+thing.  Everything is computed in physical units (g, deg/s) from the converter's npz.
 """
 import argparse
 import json
@@ -27,7 +31,26 @@ FEATURES = (
     "gmag_mean", "gmag_std",                          # |w| in deg/s
     "amag_jerk",                                      # mean |d|a|/dt| between neighbouring samples
     "gy_zcr",                                         # zero crossings of the mean-removed gy (cadence)
+    "a_band_1_3", "a_band_4_9", "a_band_10_29",       # log10 band energy of the acceleration, DFT bins
+    "g_band_1_3", "g_band_4_9", "g_band_10_29",       # ... and of the angular rate
 )
+
+# DFT bins [lo, hi) of the three bands; keep in sync with band_lo / band_hi in App/classify/imu_window.c
+BAND_BINS = ((1, 4), (4, 10), (10, 30))
+BAND_EPS = 1e-12
+
+
+def band_features(acc: np.ndarray, gyr: np.ndarray) -> np.ndarray:
+    """acc, gyr: (size, 3) -> 6 values: log10 band energies of acc (3 bands), then of gyr."""
+    n = len(acc)
+    w = np.hanning(n)
+    scale = 2.0 / (n * float((w ** 2).sum()))
+    out = []
+    for x in (acc, gyr):
+        spec = np.fft.rfft((x - x.mean(axis=0)) * w[:, None], axis=0)
+        p = (np.abs(spec) ** 2).sum(axis=1)
+        out += [np.log10(p[lo:hi].sum() * scale + BAND_EPS) for lo, hi in BAND_BINS]
+    return np.array(out, dtype=np.float64)
 
 
 def window_starts(gap: np.ndarray, size: int, step: int) -> np.ndarray:
@@ -52,13 +75,13 @@ def window_features(acc: np.ndarray, gyr: np.ndarray) -> np.ndarray:
     gy = gyr[:, 1] - gyr[:, 1].mean()
     s = np.signbit(gy).astype(np.int8)
     zcr = float(np.count_nonzero(s[1:] != s[:-1]))
-    return np.array([
+    return np.concatenate([np.array([
         *acc.mean(axis=0), *acc.std(axis=0), *gyr.std(axis=0),
         amag.mean(), amag.std(), amag.min(), amag.max(),
         gmag.mean(), gmag.std(),
         np.abs(np.diff(amag)).mean(),
         zcr,
-    ], dtype=np.float64)
+    ], dtype=np.float64), band_features(acc, gyr)])
 
 
 def load_session(path: str) -> dict:
@@ -108,6 +131,8 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if args.size < 2 or args.step < 1:
         ap.error("need --size >= 2 and --step >= 1")
+    if args.size <= BAND_BINS[-1][1] * 2:
+        ap.error(f"--size must be larger than {BAND_BINS[-1][1] * 2} so that the band bins exist")
 
     X, y, g, dropped = build(args.sessions, args.size, args.step)
     if len(X) == 0:

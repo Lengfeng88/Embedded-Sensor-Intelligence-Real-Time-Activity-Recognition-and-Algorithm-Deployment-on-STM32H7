@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 /*
- * Sliding window over IMU samples plus the 17 window features.  The features and their order are
+ * Sliding window over IMU samples plus the 23 window features.  The features and their order are
  * the same as FEATURES in tools/imu_features.py (which is the reference; tests compare the two).
  *
  * A window is IMU_WIN_SIZE samples (2 s at ~100 Hz); a new one is ready every IMU_WIN_STEP samples.
@@ -17,11 +17,15 @@ extern "C" {
  * follows the hole (so the first window after a gap is ready IMU_WIN_SIZE samples later).
  * Without gaps the windows are exactly the ones tools/imu_features.py cuts (starts 0, 100, 200, ...).
  *
+ * Features 0..16 are simple statistics; 17..22 are band energies from a 200-point DFT (29 bins, Hann
+ * window, mean removed): log10 energy of the acceleration and of the angular rate (summed over the 3 axes)
+ * in the DFT bins 1-3, 4-9 and 10-29, i.e. about 0.5-2, 2-5 and 5-15 Hz at 100 Hz.
+ *
  * Arithmetic type: IMU_FP_T (default float; the host tests also build it as double).
  */
 #define IMU_WIN_SIZE   200u
 #define IMU_WIN_STEP   100u
-#define IMU_N_FEAT     17u
+#define IMU_N_FEAT     23u
 
 #ifndef IMU_FP_T
 #define IMU_FP_T float
