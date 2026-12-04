@@ -30,11 +30,13 @@
 
 #include "imu/mpu6050.h"
 #include "packet/imu_packet.h"
+#include "packet/imu_result.h"
 #include "sampling/drdy_queue.h"
 #include "bus/i2c_bus_clear_gpio.h"
 #include "classify/cyccnt.h"
 #include "classify/debug_pin.h"
 #include "classify/imu_activity.h"
+#include "classify/imu_tree.h"      /* IMU_TREE_ID, IMU_TREE_SIM_DATA for the result frame */
 
 /* USER CODE END Includes */
 
@@ -208,10 +210,31 @@ int main(void)
             int cls = imu_activity_push_raw(&g_act, seq, raw, NULL);
             uint32_t cycles = cyccnt_read() - t0;
             debug_pin_low();
+            uint32_t ts_done = __HAL_TIM_GET_COUNTER(&htim2);   /* same 1 us clock as ts: ts_done - ts = MCU-side latency */
             if (cls >= 0) {
                 g_act_class = cls;
                 g_act_windows = g_act.windows;
                 if (cycles > g_act_cycles_window_max) g_act_cycles_window_max = cycles;
+
+                /* One result frame per completed window (docs/packet_protocol.md, "Result frame").
+                 * Sent after the classifier ran and after debug_pin_low(), so it changes neither the
+                 * sample packet nor the measured window time.  Blocking transmit like the sample packet
+                 * (26 bytes = about 2.3 ms at 115200 baud, once per window).  There is no TX queue on
+                 * this branch, so uart_dropped is always 0. */
+                imu_result_t res = {
+                    .win_seq      = (uint16_t)g_act.windows,
+                    .seq_last     = seq,
+                    .ts_last_us   = ts,
+                    .ts_done_us   = ts_done,
+                    .cls          = (uint8_t)cls,
+                    .flags        = IMU_TREE_SIM_DATA ? IMU_RES_FLAG_SIMULATED_TREE : 0u,
+                    .tree_id      = (uint16_t)IMU_TREE_ID,
+                    .uart_dropped = 0u,
+                    .cycles       = cycles,
+                };
+                uint8_t rpkt[IMU_RES_LEN];
+                imu_result_encode(rpkt, &res);
+                HAL_UART_Transmit(&huart1, rpkt, sizeof rpkt, 50);
             } else if (cycles > g_act_cycles_push_max) {
                 g_act_cycles_push_max = cycles;
             }

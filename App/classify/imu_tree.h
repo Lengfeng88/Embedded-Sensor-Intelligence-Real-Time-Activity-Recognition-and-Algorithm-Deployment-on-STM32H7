@@ -35,6 +35,9 @@
 
 #define IMU_N_FEATURES 23
 #define IMU_N_CLASSES 5
+/* sent in every result frame: which tree, and whether it was trained on simulated data */
+#define IMU_TREE_ID 0xEB94u
+#define IMU_TREE_SIM_DATA 0
 
 static const char *const imu_class_name[IMU_N_CLASSES] = {
     "run",
