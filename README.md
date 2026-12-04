@@ -17,7 +17,7 @@ over USART1 as 24-byte binary packets at 100 Hz, plus the host-side tools to che
 | `App/imu/` | MPU-6050 driver (init, 14-byte burst read). |
 | `App/sampling/` | ISR to main-loop queue of DATA_RDY events (timestamp + sequence number). |
 | `App/bus/` | I2C bus recovery (clocks + STOP) used at boot and when sensor init fails. |
-| `App/classify/` | On-board activity classifier: 200-sample window, 17 features, decision tree (`imu_tree.h` is generated), cycle counter and a debug pin for timing. |
+| `App/classify/` | On-board activity classifier: 200-sample window, 23 features, decision tree (`imu_tree.h` is generated), cycle counter and a debug pin for timing. |
 | `docs/packet_protocol.md` | The packet format and what `seq` can and cannot detect. |
 | `docs/data_format.md` | Format of recorded sessions (`frames.bin`, `meta.json`, CSV / NPZ). |
 | `tools/parse_imu.py` | Reads the stream, checks CRC / `seq` / timestamps, prints a summary. |
@@ -26,7 +26,7 @@ over USART1 as 24-byte binary packets at 100 Hz, plus the host-side tools to che
 | `tools/imu_proto.py` | Packet decoder shared by the tools above. |
 | `tools/rec.sh` | Starts a delayed, detached recording in tmux (survives an SSH drop). |
 | `tools/imu_sim.py` | Simulated sessions in the recorded format (for pipeline tests only, see below). |
-| `tools/imu_features.py` | Cuts sessions into windows and computes the 17 features (needs numpy). |
+| `tools/imu_features.py` | Cuts sessions into windows and computes the 23 features (needs numpy). |
 | `tools/imu_train.py` | Session-wise evaluation, decision tree training, C export (needs numpy). |
 | `tools/logic_pulses.py` | Measures the classifier pulse width and its delay after DRDY in a logic-analyzer capture. |
 | `tools/reset_stress.sh` | Resets the MCU at random moments and checks it keeps streaming. |
@@ -113,31 +113,85 @@ The recorder only needs a serial port, so it runs the same on a laptop or on a R
 
 ## Activity classifier on the MCU
 
-`App/classify/` keeps the newest 200 samples (2 s), and every 100 samples computes 17 features
-(means, standard deviations, |a| and |w| statistics, jerk, zero crossings of gy; the same code
-path as `tools/imu_features.py`, checked against it in `tests/py/test_classify_c.py`) and runs a
-decision tree on them. A window never spans lost events: after a hole in `seq` it restarts.
-The result is not sent anywhere yet; read the `volatile` globals `g_act_class`, `g_act_windows`,
-`g_act_cycles_window_max` and `g_act_cycles_push_max` of `main.c` with a debugger.
-Class indices are in the header comment of `App/classify/imu_tree.h`.
+`App/classify/` keeps the newest 200 samples (2 s), and every 100 samples computes 23 features and
+runs a decision tree on them. The features are 17 time-domain ones (means, standard deviations,
+|a| and |w| statistics, jerk, zero crossings of gy) and 6 band energies (log10 of the power in
+1-3, 4-9 and 10-29 Hz, for the acceleration and for the gyro, from a direct DFT with a Hann window).
+It is the same code path as `tools/imu_features.py`, checked against it in
+`tests/py/test_classify_c.py`. A window never spans lost events: after a hole in `seq` it restarts.
 
-**The tree in the repository was trained on SIMULATED data** (`tools/imu_sim.py`). It shows that
-the pipeline works end to end; it says nothing about how well real activities are recognised, and
-no accuracy on real data has been measured. Retrain on real recordings:
+Every completed window is sent as one 26-byte result frame (sync `AA 5A`: window number, last
+sample, class, tree id, cycle count; see `docs/packet_protocol.md`), and `tools/parse_imu.py` prints
+a summary of them. The `volatile` globals `g_act_class`, `g_act_windows`, `g_act_cycles_window_max`
+and `g_act_cycles_push_max` of `main.c` can still be read with a debugger. Class indices are in the
+header comment of `App/classify/imu_tree.h`.
+
+### The tree in the repository
+
+It was trained on real recordings: 30 sessions (6 each of still, sit, stand, walk, run; 90-120 s
+each), one subject, one placement (MPU-6050 taped to the chest, board horizontal; `still` is the
+board lying flat on a desk, not worn). It has 4 classes: run, still, upright, walk. `upright` is
+sit and stand merged. That merge was decided after a live test of a 5-class tree on the board:
+session-wise cross-validation had already shown that sit and stand do not separate (recall 0.69 and
+0.74), and the live test confirmed it (sit 59/60 windows, stand 11/61). The means of ax, ay, az and
+|a| are zeroed before training, so that the tree does not depend on how the board is tilted
+(removing them did not lower the session-wise accuracy). Depth 6, minimum leaf 20 windows.
+
+| Evaluation | Result |
+|------------|--------|
+| Session-wise CV, 6 folds (one sit and one stand session held out per fold) | accuracy 0.983, macro recall 0.982; walk 0.936, the others 0.996-1.000 |
+| Live on the board, fresh chest recordings, 120 s each (not used for any tuning) | still 120/120, sit 120/120 and stand 120/120 as upright, run 120/120, walk 86/120 (34 judged run) |
+
+Read these numbers with care. The features, the depth and the 4-class merge were chosen on the same
+sessions that the cross-validation scores, so the CV figure is optimistic. The live test is
+independent of those choices, but it is one subject, on one board, in one placement. During the
+live walk the pace increased at turns in a small room, which is consistent with the walk windows
+judged as run (not verified window by window); the walk/run boundary depends on the intensity of the gait.
+
+Retrain on your own recordings:
 
 ```bash
 python3 tools/imu_convert.py data/<session> --npz              # once per session
 python3 tools/imu_features.py data/<sessions...> --out data/features.npz
-python3 tools/imu_train.py data/features.npz --depth 4 --export-c App/classify/imu_tree.h
+python3 tools/imu_mask_features.py data/features.npz data/features_masked.npz \
+        --drop ax_mean ay_mean az_mean amag_mean
+python3 tools/imu_merge_eval.py data/features_masked.npz data/features_merged.npz \
+        --merge sit stand --into upright --depth 6 --min-leaf 20     # CV with the merge
+python3 tools/imu_train.py data/features_merged.npz --depth 6 --min-leaf 20 \
+        --export-c App/classify/imu_tree.h
 ```
 
 `imu_train.py` evaluates by session (a held-out session of every class per fold), because the
 windows of one session overlap and a random split would leak. It prints a warning first when
-the data is simulated, and the exported header carries the same warning.
+the data is simulated, and the exported header carries the same warning. `imu_merge_eval.py` takes
+its folds from the original labels, so that every sit and stand session is held out once. The
+simulated sessions of `tools/imu_sim.py` are for testing the pipeline only; no accuracy claim may
+come from them.
 
 ### Measured cost
 
-Release build (`-Os`), 400 MHz, **CPU caches not enabled** (the firmware never turns them on, so code runs straight from Flash), one board, firmware with the simulated tree, board standing still on a desk:
+Release build (`-Os`), 400 MHz, **CPU caches not enabled** (the firmware never turns them on, so
+code runs straight from Flash), one board. Current firmware (23 features with the DFT, result frame,
+4-class tree `0x5B0B`):
+
+| Item | Result | How |
+|------|--------|-----|
+| Flash, whole firmware | 24,464 B of 2 MB | `cmake --build` size report |
+| DTCMRAM (static) | 12,736 B of 128 KB | same |
+| Window completed (every 100 samples) | maximum observed 1,354,551 cycles = 3.39 ms, over five 120 s runs (1,354,517-1,354,551) | DWT cycle counter, read in the result frame |
+| DATA_RDY edge to class ready | 7080-7081 us, in all five runs | timestamps in the result frame |
+| Stream with the classifier and result frames | 12,030-12,031 sample packets per 120 s run, `crc_bad`, `seq_gaps`, `lost`, `win_gaps`, `uart_dropped` all 0 | `tools/parse_imu.py` on the Pi |
+
+The window computation is dominated by the DFT (bins 1-29, tables in DTCMRAM). The same code built
+in earlier firmware versions measured 1,255,639 cycles (3.14 ms) and 1,678,527 cycles (4.20 ms) for
+the window maximum; the differences between builds are not explained (consistent with code
+placement in Flash, but not verified). The result frame is sent with a blocking `HAL_UART_Transmit`
+(26 bytes, about 2.3 ms at 115200 baud) in the main loop. The worst case under every kind of
+motion has not been measured; "maximum observed" means over the runs listed, not a bound.
+
+### Measured cost, first version (17 features, simulated tree, no result frame)
+
+Same conditions, board standing still on a desk:
 
 | Item | Result | How |
 |------|--------|-----|
@@ -224,5 +278,8 @@ These tests use a mock HAL; they do not replace testing on the board.
   The gyro stays at its reset range (+-250 deg/s); the accelerometer is set to +-4 g (`App/imu/mpu6050_cfg.h`).
 - One-way link, no flow control: if the host does not read, the MCU does not notice.
 - The queue's `dropped` counter is kept in RAM but not transmitted.
-- The classifier's accuracy on real data is unknown (see above), and its result is only visible
-  through a debugger.
+- Classifier: measured on one subject, one board, one placement (chest). sit and stand are not
+  separable with this sensor and placement and are one class. The walk/run boundary depends on the
+  intensity of the gait. The tree uses `amag_max` (1.038 g) as its first split, so a single bump can
+  look like walking (a tap test of the earlier 5-class tree: 4 of 60 windows judged walk; the 4-class
+  tree was not tap-tested). The accelerometer scale is the nominal one, not calibrated.
