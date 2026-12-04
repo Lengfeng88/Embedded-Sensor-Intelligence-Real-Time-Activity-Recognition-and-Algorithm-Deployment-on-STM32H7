@@ -25,73 +25,55 @@
  *   [22] g_band_10_29
  * Output: class index:
  *   0 = run
- *   1 = sit
- *   2 = stand
- *   3 = still
- *   4 = walk
+ *   1 = still
+ *   2 = upright
+ *   3 = walk
  */
 #ifndef IMU_TREE_H
 #define IMU_TREE_H
 
 #define IMU_N_FEATURES 23
-#define IMU_N_CLASSES 5
+#define IMU_N_CLASSES 4
 /* sent in every result frame: which tree, and whether it was trained on simulated data */
-#define IMU_TREE_ID 0xEB94u
+#define IMU_TREE_ID 0x5B0Bu
 #define IMU_TREE_SIM_DATA 0
 
 static const char *const imu_class_name[IMU_N_CLASSES] = {
     "run",
-    "sit",
-    "stand",
     "still",
+    "upright",
     "walk",
 };
 
 static inline int imu_classify(const float f[IMU_N_FEATURES])
 {
-    if (f[18] <= -1.8420053720474243f) {  /* a_band_4_9 */
-        if (f[12] <= 1.0378177165985107f) {  /* amag_max */
+    if (f[12] <= 1.0378177165985107f) {  /* amag_max */
+        if (f[7] <= 0.18302558362483978f) {  /* gy_std */
             if (f[6] <= 0.07355870306491852f) {  /* gx_std */
                 if (f[6] <= 0.04453723877668381f) {  /* gx_std */
-                    return 3;
+                    return 1;
                 } else {
-                    return 3;
+                    return 1;
                 }
             } else {
-                if (f[8] <= 0.3243555426597595f) {  /* gz_std */
-                    if (f[3] <= 0.0026593701913952827f) {  /* ax_std */
-                        return 4;
-                    } else {
-                        if (f[4] <= 0.004639583174139261f) {  /* ay_std */
-                            return 1;
-                        } else {
-                            return 1;
-                        }
-                    }
-                } else {
-                    if (f[4] <= 0.005208703689277172f) {  /* ay_std */
-                        if (f[20] <= -0.9498654007911682f) {  /* g_band_1_3 */
-                            return 2;
-                        } else {
-                            return 2;
-                        }
-                    } else {
-                        if (f[12] <= 1.0043612718582153f) {  /* amag_max */
-                            return 1;
-                        } else {
-                            return 1;
-                        }
-                    }
-                }
+                return 3;
             }
         } else {
-            return 4;
+            if (f[8] <= 0.8381426334381104f) {  /* gz_std */
+                return 2;
+            } else {
+                return 2;
+            }
         }
     } else {
-        if (f[3] <= 0.07000075280666351f) {  /* ax_std */
-            return 0;
+        if (f[18] <= -1.8420053720474243f) {  /* a_band_4_9 */
+            return 3;
         } else {
-            return 0;
+            if (f[3] <= 0.07000075280666351f) {  /* ax_std */
+                return 0;
+            } else {
+                return 0;
+            }
         }
     }
 }
