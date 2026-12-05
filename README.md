@@ -94,6 +94,24 @@ dt(us): min=9979 max=9980 mean=9979.2
 - `seq_gaps` / `lost`: number of holes in `seq` / number of missing sequence numbers.
 - `dt(us)`: time between consecutive packets, from the MCU timestamps.
 
+The firmware also sends one 26-byte result frame per 100 samples (about once a second; each result
+is for the newest 2 s). `parse_imu.py` only counts them. To watch the decisions as they arrive, one line
+per result frame, run this on the Pi (the board streams to its header UART):
+
+```bash
+python3 tools/live_view.py /dev/ttyAMA0 60      # port, seconds (Ctrl-C also stops it)
+```
+
+```
+09:49:03  window   293  run       latency  7.08 ms  compute  3.39 ms
+```
+
+It prints the window number, the class name, the time from the last sample's DATA_RDY edge to the
+class being ready, and the window computation time (cycles at 400 MHz). Class names and the expected
+tree id come from `App/classify/imu_tree.h`; if the board reports a different `tree_id` it warns,
+because the names may then be wrong. After a change of activity the class follows 2-3 s later, because a
+window is 2 s long.
+
 ## Record data
 
 ```bash
