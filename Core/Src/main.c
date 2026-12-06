@@ -36,6 +36,7 @@
 #include "classify/cyccnt.h"
 #include "classify/debug_pin.h"
 #include "classify/imu_activity.h"
+#include "nn/imu_cnn.h"
 #include "classify/imu_tree.h"      /* IMU_TREE_ID, IMU_TREE_SIM_DATA for the result frame */
 
 /* USER CODE END Includes */
@@ -179,6 +180,9 @@ int main(void)
   drdy_queue_init(&g_drdy);
   imu_activity_init(&g_act);
   cyccnt_init();
+#ifdef IMU_CNN_SELFTEST_HEADER_PATH
+  imu_cnn_selftest();   /* M6c: runs the int8 CNN once on stored windows; result in g_cnn_selftest */
+#endif
   debug_pin_init();             /* PB0: high while the classifier runs (scope / logic analyzer) */
 
   if (imu_bring_up() != MPU6050_OK) {
