@@ -8,6 +8,27 @@ over USART1 as 24-byte binary packets at 100 Hz, plus the host-side tools to che
 - Link: USART1, 115200 baud, 8N1, one-way (MCU to host)
 - Debug probe: CMSIS-DAP over SWD, flashed with OpenOCD
 
+## Milestones
+
+The project grew in stages. The dates are those of the commits; "result" means what was measured, with
+the conditions in the sections further down. The numbers are for one subject, one board and one
+placement (see "Known limits").
+
+| Stage | Dates | What was done | Result | Commits |
+|-------|-------|---------------|--------|---------|
+| Bring-up | 2026-10-26 to 10-29 | I2C probe and DATA_RDY timestamps at 100 Hz; 24-byte binary packet with CRC-16; `main.c` split into `App/` modules with host tests; I2C bus recovery; packet numbering by DATA_RDY event in the ISR; Raspberry Pi receiver, recorder and converter | 3013 packets with 0 loss on the first packet run; bus recovery survived 60 of 60 and 300 of 300 resets (the failures before it are in "Reset stress test") | `007c535` `10e810a` `5a5f724` `308d381` `f0b1231` `91262c4` |
+| Pipeline on simulated data | 2026-11-09 to 11-17 | Detached recording script; simulated sessions in the recorded format; window features and a numpy decision tree with session-wise evaluation and C export; the same features and tree on the MCU with a cycle counter; timing pin and logic-analyzer tool | First-version classifier: 318.8 us worst of 1496 windows (see "Measured cost, first version"). The tree was trained on simulated data, so no accuracy claim comes from this stage | `a45eddb` `9a290f1` `083b892` `dafb0c0` `1c350ee` (tag `baremetal-baseline-v1`) |
+| M0 to M2: real-time work | 2026-11-19 to 11-26 | Bare-metal baseline measurement, UART TX by DMA, I2C 400 kHz and I2C by DMA with fault injection | Done on the branch `realtime-baremetal` (tags `m0-reference`, `m1-uart-dma`, `m2a`). Put aside on purpose on 2026-11-26: it is not part of the results on `master` and nothing in this README depends on it | branch `realtime-baremetal` |
+| M3: data collection | 2026-11-26 to 12-01 | Collection protocol and session quality check; accelerometer range raised to +-4 g after the first run clipped at +-2 g, scale stored per session; recordings made with the board taped to the chest | 30 sessions of 90-120 s: 6 each of still, sit, stand, walk, run; one subject, one placement | `9617a38` `e793830` `620ca1f` |
+| M4: algorithms on real data | 2026-12-01 to 12-03 | 6 band-energy features (23 in total); analysis tools (orientation check, feature ablation, band probe, band eval, tree against forest); tilt-dependent means zeroed; session-wise cross-validation; sit and stand merged into one class | 5 classes: sit and stand did not separate (recall 0.69 and 0.74). 4 classes: accuracy 0.983, macro recall 0.982, walk 0.936. The CV is optimistic because the choices were made on the same folds. A forest and prediction smoothing were evaluated offline only | `9c1f6e2` `dd6f58b` `b25069e` |
+| M5: deployment and live verification | 2026-12-03 to 12-05 | Result frame ported to `master`; real-data trees flashed; fresh 120 s chest recordings classified live; `live_view.py` | 5-class tree `0xEB94`: sit 59/60, stand 11/61, which led to the merge. 4-class tree `0x5B0B`: still 120/120, sit and stand 240/240 as upright, run 120/120, walk 86/120 (34 judged run). Window computation at most 3.39 ms, DATA_RDY to class 7.08 ms, stream with 0 loss (see "Measured cost") | `00b4faf` `b25069e` `a99b95c` `c142a48` `18005ad` |
+| M6: 1D CNN (optional) | 2026-12-05 to 12-06 | Offline CNN on the raw windows; ONNX export and int8 quantization; ST Edge AI analysis; built into the firmware with a boot-time self-test | Offline 0.943 against the tree's 0.983 on the same folds (the comparison is not level; no evidence the CNN is better). int8 against float: 45 of 3030 held-out windows changed class. ST's Model Bench: 0.808 ms, about 20 KB Flash, about 7 KB RAM (ST's board, not this one). On this board: 16 of 16 stored windows gave the host int8 model's class, network 2.85 ms. Not in the live data path | `6179e08` `a94cc65` |
+| M7: verification report | 2026-12-04 to 12-06 | A written report with the method, the results above, the limitations and how to reproduce them | A document outside this repository; its numbers are the ones in this README | none |
+
+"Done" here means what the Result column says and no more. In particular: the live test is one
+subject, the CNN was only run on stored windows on the board, and the real-time work of M0 to M2 is not
+finished. Open points and what was deliberately not done are in "Known limits".
+
 ## Layout
 
 | Path | What it is |
