@@ -18,6 +18,7 @@ over USART1 as 24-byte binary packets at 100 Hz, plus the host-side tools to che
 | `App/sampling/` | ISR to main-loop queue of DATA_RDY events (timestamp + sequence number). |
 | `App/bus/` | I2C bus recovery (clocks + STOP) used at boot and when sensor init fails. |
 | `App/classify/` | On-board activity classifier: 200-sample window, 23 features, decision tree (`imu_tree.h` is generated), cycle counter and a debug pin for timing. |
+| `App/nn/` | Optional 1D CNN: input preprocessing in plain C (always built), wrapper for ST's generated code and a boot-time self-test (only with `ST_EDGEAI_DIR`, see "Optional: 1D CNN"). |
 | `docs/packet_protocol.md` | The packet format and what `seq` can and cannot detect. |
 | `docs/data_format.md` | Format of recorded sessions (`frames.bin`, `meta.json`, CSV / NPZ). |
 | `tools/parse_imu.py` | Reads the stream, checks CRC / `seq` / timestamps, prints a summary. |
@@ -28,6 +29,13 @@ over USART1 as 24-byte binary packets at 100 Hz, plus the host-side tools to che
 | `tools/imu_sim.py` | Simulated sessions in the recorded format (for pipeline tests only, see below). |
 | `tools/imu_features.py` | Cuts sessions into windows and computes the 23 features (needs numpy). |
 | `tools/imu_train.py` | Session-wise evaluation, decision tree training, C export (needs numpy). |
+| `tools/imu_mask_features.py` | Zeroes chosen features in a features file (used for the tilt-dependent means). |
+| `tools/imu_merge_eval.py` | Merges classes (sit + stand), session-wise CV with the original folds, writes the merged features file. |
+| `tools/live_check.sh` | On the Pi: records the result frames of one activity for a given time into `data/live_<activity>.log` (detached in tmux). |
+| `tools/live_view.py` | Prints one line per result frame as it arrives (run it on the Pi). |
+| `tools/imu_cnn_cv.py` | 1D CNN on the raw windows, same windows and folds as the tree (needs PyTorch). |
+| `tools/imu_cnn_export.py` | ONNX export and int8 quantization of that CNN, float against int8 comparison (needs PyTorch, ONNX, ONNX Runtime). |
+| `tools/imu_cnn_selftest_gen.py` | Writes the local header with stored windows for the on-board CNN self-test. |
 | `tools/logic_pulses.py` | Measures the classifier pulse width and its delay after DRDY in a logic-analyzer capture. |
 | `tools/reset_stress.sh` | Resets the MCU at random moments and checks it keeps streaming. |
 | `tests/host/` | Host-side tests of the firmware code (no board needed). |
@@ -237,6 +245,51 @@ sigrok-cli -d fx2lafw --config samplerate=24m --samples 50m -O binary -o /tmp/ca
 python3 tools/logic_pulses.py /tmp/cap.bin --rate 24e6
 ```
 
+## Optional: 1D CNN with ST Edge AI
+
+A small int8 1D CNN (three Conv1d with stride 2, global average pooling, one linear layer, 2268
+parameters) on the raw 200 x 6 windows. Offline, on the same windows and the same session-wise folds
+as the tree, it scores 0.943 against the tree's 0.983. The comparison is not level (the tree's choices
+were made on those folds, the CNN was not tuned), so there is no evidence on this data that the CNN is
+better than the tree. The tree stays the firmware's classifier; the CNN is not in the live data path.
+
+```bash
+# in a virtual environment with PyTorch, ONNX and ONNX Runtime
+python tools/imu_cnn_cv.py data/features_merged4.npz                  # cross-validation
+python tools/imu_cnn_export.py data/features_merged4.npz --out data/cnn   # ONNX, int8 QDQ, validation inputs
+```
+
+**ST files are not in this repository.** The C code that ST Edge AI Core generates and ST's runtime
+library are under ST's licence (SLA0044); read it before putting any of it into a repository. Install
+ST Edge AI Core yourself and generate the code for `data/cnn/cnn_int8_qdq.onnx` with
+`stedgeai generate --target stm32h7`; the output directory must contain `network.c`, `network_data.c`
+and `network.h` (tested with 4.1.0-20732). Without the CMake variables below the firmware is built
+without the CNN and without any ST file; `App/nn/imu_cnn_prep.c` (mean removal, gyroscope / 100, int8
+quantization) is plain C and always built, so a normal build contains that one small function and the
+`Measured cost` figures above were taken before it existed.
+
+```bash
+python3 tools/imu_cnn_selftest_gen.py data/cnn/validation_inputs.npz data/cnn/imu_cnn_selftest.h
+cmake -S . -B build/ReleaseCNN -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_TOOLCHAIN_FILE=cmake/gcc-arm-none-eabi.cmake \
+      -DST_EDGEAI_DIR=$HOME/stedgeai-4.1.0 -DST_EDGEAI_GEN_DIR=$PWD/data/cnn/st_gen \
+      -DIMU_CNN_SELFTEST_HEADER=$PWD/data/cnn/imu_cnn_selftest.h
+cmake --build build/ReleaseCNN
+```
+
+Flash `build/ReleaseCNN/MPU6050_probe.elf`. At start-up the board runs 16 stored windows (4 per
+class, from the training sessions, raw values) through the preprocessing and the network once; the
+result is in the `volatile` struct `g_cnn_selftest` (find its address with `arm-none-eabi-nm`, read it
+with OpenOCD `mdw`; field order in `App/nn/imu_cnn_selftest.c`).
+
+On the author's board (400 MHz, caches off, code in Flash): 16 of 16 windows gave the same class as the
+host int8 ONNX model (and the float model), no errors; preprocessing at most 73,830 cycles (0.18 ms),
+network 1,140,365 to 1,140,821 cycles (2.85 ms) over the 16 runs; firmware Flash 122,992 B (about
+77 KB of it the stored windows), DTCMRAM 23,912 B. This shows that the model runs and that the
+preprocessing and ST's quantization agree with the host at the level of the predicted class. It is not
+an accuracy: the windows come from the training sessions, only the class was compared and not the
+logit values, and the CNN has not been tried on live recordings.
+
 ## Reset stress test
 
 ```bash
@@ -301,3 +354,5 @@ These tests use a mock HAL; they do not replace testing on the board.
   intensity of the gait. The tree uses `amag_max` (1.038 g) as its first split, so a single bump can
   look like walking (a tap test of the earlier 5-class tree: 4 of 60 windows judged walk; the 4-class
   tree was not tap-tested). The accelerometer scale is the nominal one, not calibrated.
+- CNN (optional): only the boot-time self-test on 16 stored windows has run on the board; it is not
+  in the live data path and was not tested on live recordings.
