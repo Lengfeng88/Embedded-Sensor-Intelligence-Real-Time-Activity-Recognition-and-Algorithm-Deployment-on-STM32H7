@@ -1,4 +1,4 @@
-# MPU6050_probe
+# Embedded Sensor Intelligence: Real-Time Activity Recognition and Algorithm Deployment on STM32H7
 
 STM32H743 firmware that streams raw MPU-6050 samples (accelerometer, temperature, gyroscope)
 over USART1 as 24-byte binary packets at 100 Hz, plus the host-side tools to check the stream.
